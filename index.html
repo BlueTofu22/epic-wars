@@ -982,6 +982,7 @@ function resolveTurn(match, orders){
 
   /* snapshot starting numbers */
   var startReady = armies.map(function(a){ return a.ready; });
+  var aliveAtStart = armies.map(function(a){ return a.alive; }); /* who was standing when this turn began — the result verdict is derived from THIS turn's fall, never from an older turn's ending */
 
   /* carry-over effects tick (venom etc.) at start of resolution */
   armies.forEach(function(a){
@@ -1067,9 +1068,34 @@ function resolveTurn(match, orders){
      Ordinary weight of numbers is never, by itself, such an answer. */
   function fictionCounters(atkIt, defIt){
     var magicAnswer = atkIt.specials.indexOf("magic") !== -1 || atkIt.specials.indexOf("energyblade") !== -1 || atkIt.damageType === "elemental" || (atkIt.primaryAbility && (atkIt.primaryAbility.type === "planet" || atkIt.primaryAbility.type === "erasure" || atkIt.primaryAbility.type === "elemental"));
+    /* MORTAL-IMMUNITY IS STRICTER THAN ORDINARY INVULNERABILITY. A being
+       described as immune to all MORTAL weapons is not answered by mortal
+       magic: an elemental blast cast by mortal casters is a mortal weapon
+       wearing a robe, and generic "elemental/magic" damage does NOT count
+       against it. What its fiction WOULD recognise is narrower: a divine
+       or holy forging, a weapon made to slay its kind, an anti-magic /
+       anti-dragon / anti-divine trait, existence erasure or a planet-
+       scale power, a rival divine story, holy power, a described power
+       explicitly beyond mortal means — or a delivery that is not a mortal
+       weapon at all (venom in the blood, an energy blade, a mind that
+       crushes what blades cannot reach: the Godhunter pattern). */
+    var rawL = " " + String(atkIt.raw || "").toLowerCase() + " ";
+    /* weakness clauses are stripped before reading the attacker's OWN
+       powers: an army that is WEAK to holy fire does not wield holy
+       fire — "Weakness: holy fire undoes them" is a confession, not
+       an arsenal. The counter must be something the army BRINGS. */
+    var rawCore = rawL.replace(/weakness[^.]*/g, " ").replace(/\bweak against\b[^.,;]*/g, " ").replace(/\bvulnerable to\b[^.,;]*/g, " ").replace(/\bafraid of\b[^.,;]*/g, " ");
+    var beyondMortalPower = /\bbeyond mortal\b|\bnot mortal\b|\bmore than mortal\b|\bno mortal\b[^.]{0,30}\b(power|magic|might)\b/.test(rawCore);
+    var holyPower = /\b(holy|divine|sacred|blessed)\b/.test(rawCore);
+    var antiTrait = /\banti-(magic|dragon|divine|god)\b/.test(rawCore);
+    var nonWeaponDelivery = atkIt.specials.indexOf("energyblade") !== -1 || atkIt.specials.indexOf("psychic") !== -1 || atkIt.specials.indexOf("venom") !== -1;
+    var mortalCounter = !!(atkIt.hasDivineWeapon || atkIt.isGodlike || holyPower || antiTrait || beyondMortalPower || nonWeaponDelivery || (atkIt.primaryAbility && (atkIt.primaryAbility.type === "planet" || atkIt.primaryAbility.type === "erasure")));
     return {
-      /* answers an unharmable body: magic, energy, erasure, a god-forged weapon, or a divine story of its own */
-      invulnerable: !!(magicAnswer || atkIt.hasDivineWeapon || atkIt.isGodlike),
+      /* answers a MORTAL-immune body: only the strict counter above.
+         Answers an ordinarily invulnerable body (immune to physical harm):
+         magic, energy, erasure, a god-forged weapon, a divine story. */
+      invulnerable: defIt.mortalImmune ? mortalCounter : !!(magicAnswer || atkIt.hasDivineWeapon || atkIt.isGodlike),
+      mortal: mortalCounter,
       /* answers a godlike standing: a rival divine/cosmic story, a god-forged or anti-divine weapon, erasure, a planet-breaking power */
       godlike: !!(atkIt.isGodlike || atkIt.hasDivineWeapon || (atkIt.primaryAbility && (atkIt.primaryAbility.type === "planet" || atkIt.primaryAbility.type === "erasure"))),
       /* answers regeneration: erasure unmakes — there is nothing left to knit back together */
@@ -1147,7 +1173,7 @@ function resolveTurn(match, orders){
        and are NOT reduced — the interaction is calculated, not assumed. */
     if (t.isInvulnerable){
       var hasCounter = fictionCounters(a.interp, t).invulnerable;
-      if (!hasCounter){ interMult *= 0.02; interWhy = (interWhy ? interWhy + "; " : "") + "in " + target.name + "'s story, mortal blows do not harm it — " + a.name + "'s weapons turn aside exactly as the tale says they must. A host without a story that answers that story cannot change it by arriving in greater numbers; what is needed is a counter its fiction would recognise — magic, energy, erasure, or a weapon the gods themselves forged"; }
+      if (!hasCounter){ interMult *= 0.02; interWhy = (interWhy ? interWhy + "; " : "") + "in " + target.name + "'s story, mortal blows do not harm it — " + a.name + "'s weapons turn aside exactly as the tale says they must. A host without a story that answers that story cannot change it by arriving in greater numbers; what is needed is a counter its fiction would recognise — " + (t.mortalImmune ? "a divine or holy weapon, a blade made to slay its kind, erasure, or a power beyond mortal means. Mortal magic is still mortal: an elemental blast from mortal casters turns aside with the swords" : "magic, energy, erasure, or a weapon the gods themselves forged"); }
     }
     /* A GODLIKE STANDING, answered only by a rival story (Unrestricted):
        a being whose fiction places it above armies is not worn down by an
@@ -1241,6 +1267,21 @@ function resolveTurn(match, orders){
         else if (ability.type === "planet") aoeKills = Math.min(aoeKills, target.ready); /* a planet-breaker is not capped at a percentage of anything */
         else if (UNR) aoeKills = Math.min(aoeKills, target.ready); /* V2 §3: NO casualty cap in Unrestricted — coverage × casts across the turn decides, not a percentage */
         else aoeKills = Math.min(aoeKills, Math.round(target.ready * 0.3));
+        /* UNHARMABLE TARGETS ANSWER ABILITIES TOO: coverage is not a
+           counter. An ability hurled at a being whose fiction says it
+           cannot be harmed — by mortal means, or at all without a
+           recognised counter — covers NOTHING unless the caster carries
+           that counter (an erasure or planet-scale ability is itself
+           such a counter: unmaking and world-breaking are not mortal
+           means). This is the partial-wear leak, closed at the source:
+           a non-counter ability inflicts zero dead, zero wounded, zero
+           incapacitated and zero vitality wear on such a being. */
+        var abilityAnswers = ability.type === "erasure" || ability.type === "planet";
+        var aoeFc = fictionCounters(a.interp, t);
+        if (!abilityAnswers && ((t.isInvulnerable && !aoeFc.invulnerable) || (UNR && t.isGodlike && !aoeFc.godlike))){
+          if (aoeKills > 0) report.why.push(a.name + "'s " + ability.name + " breaks over " + target.name + " WITHOUT EFFECT — in " + target.name + "'s story, such power does not harm it, and " + a.name + " carries no counter its fiction would recognise. Coverage is not a counter: the blast covers the ground the being stands on, and the being stands in it unharmed.");
+          aoeKills = 0;
+        }
         a._aoe = { targetIdx: target.idx, kills: aoeKills, type: ability.type, abilityName: ability.name };
         if (p.battlewide && (ability.type === "planet" || ability.type === "erasure" || ability.aoeBase >= 10000)){ a._aoeAll = true; report.events.push("🌐 " + a.name + " unleashes " + ability.name + " BATTLEFIELD-WIDE — every army in its scope is struck, allies and bystanders included; the caster is not exempt from its own devastation."); }
         if (UNR) report.resourceNotes.push(a.name + " unleashes " + ability.name + " at its full described scope" + (a.mana !== null && a.mana !== undefined && ability.cost ? ": −" + fmtInt(ability.cost * abilityCasts) + " mana from its described pool (" + fmtInt(Math.max(0, a.mana)) + " left)" : ": no pool was described, so none is charged — the fiction casts as the fiction casts") + (concMult < 1 ? " — cast at reduced strength while concentrating on the barrier, as its description demands" : "") + ". Fictional coverage: ~" + fmt(aoeKills) + " victims.");
@@ -1333,8 +1374,8 @@ function resolveTurn(match, orders){
     /* AoE coverage kills (§05/§13): traced to a named ability, a cost paid, and a coverage estimate */
     var aoeLoss = 0, aoeSrc = [];
     attackersOf[di].forEach(function(ai){ var ao = armies[ai]._aoe; if (ao && ao.targetIdx === di && ao.kills > 0){ aoeLoss += ao.kills; aoeSrc.push(armies[ai].name + "'s " + ao.abilityName); } });
-    /* battlefield-wide spillover (§7): every OTHER army in scope is struck too */
-    armies.forEach(function(src, si){ if (src._aoeAll && src._aoe && si !== di && src._aoe.targetIdx !== di){ var bw = Math.min(def2.ready, Math.round(src._aoe.kills * 0.7)); if (bw > 0){ aoeLoss += bw; aoeSrc.push(src.name + "'s battlefield-wide " + src._aoe.abilityName); } } });
+    /* battlefield-wide spillover (§7): every OTHER army in scope is struck too — except a bystander whose fiction answers the ability the same way the target's did: spillover is not a counter either */
+    armies.forEach(function(src, si){ if (src._aoeAll && src._aoe && si !== di && src._aoe.targetIdx !== di){ var spillFc = fictionCounters(src.interp, def2.interp); var spillAnswers = src._aoe.type === "erasure" || src._aoe.type === "planet"; if (!spillAnswers && ((def2.interp.isInvulnerable && !spillFc.invulnerable) || (UNR && def2.interp.isGodlike && !spillFc.godlike))) return; var bw = Math.min(def2.ready, Math.round(src._aoe.kills * 0.7)); if (bw > 0){ aoeLoss += bw; aoeSrc.push(src.name + "'s battlefield-wide " + src._aoe.abilityName); } } });
     if (aoeLoss > 0){ totalLoss = Math.min(def2.ready, totalLoss + aoeLoss); report.events.push(def2.name + " — area devastation by " + aoeSrc.join(" and ") + ": ~" + fmt(aoeLoss) + (UNR ? " caught in the ability's described scope." : " caught in the coverage (estimate from density × area)."));
       /* ERASURE ANSWERS REGENERATION, in the fiction's own terms: a wound
          can knit; an unmaking leaves nothing to knit. */
@@ -1374,6 +1415,33 @@ function resolveTurn(match, orders){
          losing "32% of one person" is not a rout, it is a wound */
       moraleHit = clamp(healthHit * 0.5 + (aoeLoss > 0 ? 4 : 0), 0, 10);
     }
+    /* LONE-FIGHTER WOUNDS: a single-fighter army whose only loss this
+       turn is a WOUND has not lost its fighter. The wound is carried as
+       VITALITY wear — the fighter fights on, hurt — never as a removal
+       that reads as elimination. A lone fighter is eliminated only by
+       death (a killing blow, or erasure/planet-scale unmaking, which is
+       not a wound) or by vitality worn to zero, which incapacitates.
+       Ordinary lone entities are NOT exempt from harm: a lone human
+       wizard caught in real coverage is wounded exactly this way, and
+       worn down or unmade exactly as the blows deserve. */
+    if (def2.interp.pop === 1 && totalLoss > 0 && killed === 0 && incap === 0){
+      var unmakingHit = attackersOf[di].some(function(ai){ var ao = armies[ai]._aoe; return ao && ao.targetIdx === di && ao.kills > 0 && (ao.type === "erasure" || ao.type === "planet"); });
+      if (unmakingHit){ killed = totalLoss; /* unmade, not wounded — the category split is recomputed at pending[] below */ }
+      else {
+        healthHit = Math.max(healthHit, Math.min(45, clamp(ratio * 1.5, 5, 35) + (aoeLoss > 0 ? 10 : 0)));
+        totalLoss = 0;
+        moraleHit = clamp(healthHit * 0.5, 0, 10);
+        report.events.push(def2.name + " is WOUNDED — hurt, bleeding, and still standing. A wound on a lone fighter is vitality wear, not an elimination: only death or vitality spent to nothing ends a single fighter's war.");
+      }
+    }
+    /* NO HARM, NO BROKEN SPIRIT: morale loss from a clash is grounded in
+       harm actually suffered in it — dead, wounded, incapacitated or
+       vitality wear — or it does not happen. An army that took exactly
+       zero harm this turn cannot be morale-broken by that clash, however
+       vast the host arrayed against it: unbroken is what unharmed means.
+       (A described terror effect would have to arrive AS harm through
+       the channels above; no such free-floating fear is invented here.) */
+    if (totalLoss <= 0 && aoeLoss <= 0 && healthHit <= 0) moraleHit = 0;
     pending[di] = { totalLoss: totalLoss, killed: killed, wounded: totalLoss - killed - incap, incapacitated: incap, moraleHit: moraleHit, healthHit: healthHit, aoeLoss: aoeLoss };
     attackersOf[di].forEach(function(ai){ if (armies[ai].interp.specials.indexOf("explosive") !== -1) selfHarm[ai] += Math.round(armies[ai].ready * 0.02); });
   });
@@ -1402,7 +1470,14 @@ function resolveTurn(match, orders){
       attackersOf[di].forEach(function(ai){
         var atk2 = armies[ai];
         if ((atk2.interp.specials.indexOf("venom") !== -1 || (parsed[ai] && parsed[ai].poisonCue)) && def2.ready > 0 && !def2.effects.some(function(e){return e.type==="venom";})){ /* venom by nature OR by explicit order — "poison the wounded" is an instruction the referee honours */
-          def2.effects.push({type:"venom", turns:3, power:1, src: ai}); report.events.push(def2.name + " — venom is spreading through their ranks.");
+          /* venom must still GET IN: against a being whose fiction answers
+             this attacker entirely, there is no wound for venom to ride —
+             it spreads only where the attacker's fiction is a recognised
+             counter (venom is itself such a delivery where it is one:
+             the Godhunter pattern), or the defender is ordinarily harmable */
+          var venomFc = fictionCounters(atk2.interp, def2.interp);
+          var venomBlocked = (def2.interp.isInvulnerable && !venomFc.invulnerable) || (UNR && def2.interp.isGodlike && !venomFc.godlike);
+          if (!venomBlocked){ def2.effects.push({type:"venom", turns:3, power:1, src: ai}); report.events.push(def2.name + " — venom is spreading through their ranks."); }
         }
       });
       def2.morale = clamp(def2.morale - pd.moraleHit, 0, 100);
@@ -1442,6 +1517,16 @@ function resolveTurn(match, orders){
   /* elimination / surrender checks */
   armies.forEach(function(a){
     if (!a.alive) return;
+    /* LONE-FIGHTER BACKSTOP: a single fighter whose only losses are
+       WOUNDS — nothing dead, nothing incapacitated, vitality remaining —
+       has not been eliminated, whatever path delivered the wound. The
+       wounds fold back into the fighter as vitality wear and they fight
+       on. Death or vitality at zero are the only doors out for one
+       fighter, and this guard is the lock on every other door. */
+    if (a.interp.pop === 1 && a.ready <= 0 && a.dead <= 0 && (a.incapacitated||0) <= 0 && a.wounded > 0){
+      a.ready += a.wounded; a.healthPct = clamp((a.healthPct === undefined ? 100 : a.healthPct) - 20 * a.wounded, 10, 100); a.wounded = 0;
+      report.events.push(a.name + " is wounded but STILL STANDS — a lone fighter falls only to death or to vitality spent to nothing, and neither has happened.");
+    }
     if (a.ready <= 0){ a.ready = 0; a.alive = false; var undying = has(a.interp.raw.toLowerCase(), ["immortal","undying","cannot die","never dies","unkillable","invincible","invulnerable"]);
       if (undying && (a.incapacitated||0) > 0){ a.endReason = "contained"; report.events.push("🔒 " + a.name + " has been PERMANENTLY INCAPACITATED / CONTAINED — it cannot die, and it cannot fight. Under the laws of EPIC WARS, that is a defeat: the undying lose by being made unable to act, forever if need be."); }
       else { a.endReason = "eliminated"; report.events.push("☠ " + a.name + " has been ELIMINATED — no combat-ready fighters remain."); } }
@@ -1576,10 +1661,20 @@ function resolveTurn(match, orders){
   var aliveArmies = armies.filter(function(a){ return a.alive; });
   if (aliveArmies.length <= 1){
     match.over = true; match.winnerIdx = aliveArmies.length ? aliveArmies[0].idx : null;
+    /* THE VERDICT NAMES THIS TURN'S FALL, AND ONLY THIS TURN'S: the
+       armies that fell in the turn just resolved decide how the war
+       ended. An endReason left over from an earlier turn (a surrender
+       while other armies fought on) must never rewrite the final
+       verdict — a result screen that buries an army for the wrong
+       reason, or praises and buries the same army, is a referee error.
+       The winner, by construction, is an army still standing: the
+       fallen line and the victory banner can never name the same side. */
+    var newlyFallen = armies.filter(function(a){ return !a.alive && aliveAtStart[a.idx]; });
     if (!aliveArmies.length){ match.endHow = "mutual destruction"; match.victoryType = "Mutual Destruction"; }
-    else if (armies.some(function(a){ return a.endReason === "contained"; })){ match.endHow = "permanent incapacitation / containment"; match.victoryType = "Containment — the undying were not killed; they were made unable to act"; }
-    else if (armies.some(function(a){ return a.endReason === "surrendered"; })){ match.endHow = "surrender"; match.victoryType = "Surrender — morale broke before the army did"; }
+    else if (newlyFallen.some(function(a){ return a.endReason === "contained"; })){ match.endHow = "permanent incapacitation / containment"; match.victoryType = "Containment — the undying were not killed; they were made unable to act"; }
+    else if (newlyFallen.some(function(a){ return a.endReason === "surrendered"; })){ match.endHow = "surrender"; match.victoryType = "Surrender — morale broke before the army did"; }
     else { match.endHow = "elimination"; match.victoryType = "Total Elimination"; }
+    if (match.winnerIdx !== null && match.winnerIdx !== undefined && !armies[match.winnerIdx].alive){ match.winnerIdx = null; match.endHow = "mutual destruction"; match.victoryType = "Mutual Destruction"; } /* invariant: a fallen army is never the victor — if the computed winner has fallen, there is no victor */
     if (match.winnerIdx !== null && match.winnerIdx !== undefined){ var w = armies[match.winnerIdx]; var wStart = (w.startPop || w.interp.pop) + (w.interp.mightBonus || 0); var wLeft = effReady(w) + w.wounded * 0.3; if (wLeft < wStart * 0.18 && match.victoryType === "Total Elimination"){ match.victoryType = "Pyrrhic Victory — the winner's army is a ruin of what marched in"; match.endHow = "elimination, at ruinous cost (pyrrhic)"; } }
   }
   else if ((match.stalemateTurns || 0) >= 3){
@@ -1627,6 +1722,7 @@ function resolveTurn(match, orders){
 function buildHistory(match){
   var armies = match.armies;
   var winner = match.winnerIdx !== null && match.winnerIdx !== undefined ? armies[match.winnerIdx] : null;
+  if (winner && !winner.alive) winner = null; /* a fallen army is never the victor on the result screen — the banner and the burial never name the same side */
   /* KILLS RECONCILIATION (every mode, simulation included): the Kills column
      must equal the casualties actually on the field. Cumulative credited
      kills drift from the final Dead+Wounded+Incapacitated whenever the
@@ -1657,7 +1753,7 @@ function buildHistory(match){
   var lines = [];
   armies.forEach(function(a){
     var whyLost = "", alt = "";
-    if (winner && a.idx === winner.idx){ whyLost = "Won by " + match.endHow + ". Final strength, morale and the weight of its interpreted stats told in the end."; }
+    if (winner && a.idx === winner.idx && a.alive){ whyLost = "Won by " + match.endHow + ". Final strength, morale and the weight of its interpreted stats told in the end."; }
     else {
       if (a.endReason === "surrendered") whyLost = "Morale collapsed before the army was destroyed — losses came faster than its spirit could bear.";
       else if (a.endReason === "eliminated") whyLost = "Ground down to nothing. Its Defence (" + label10(a.interp.def) + ") could not answer the enemy's Attack, and its weakness — " + a.interp.weakness.toLowerCase() + " — was there to be exploited.";
@@ -1668,7 +1764,7 @@ function buildHistory(match){
       else if (a.weaknessTargeted) alt = "Its orders already struck at the enemy's listed weakness — the aim was right; what was missing was weight behind it. Preserve strength earlier (defend or regroup before the decisive turn) so the weakness strike lands with a fresher army.";
       else alt = "Target the enemy's listed weakness — “" + (winner ? winner.interp.weakness : "") + "” — instead of trading blows fairly.";
     }
-    lines.push({name: a.name, color: a.color, won: winner ? a.idx === winner.idx : false, why: whyLost, alt: alt, start: a.interp.pop, dead: a.dead, wounded: a.wounded, incapacitated: a.incapacitated||0, retreated: a.retreated||0, resurrected: a.totalResurrected||0, ready: Math.max(0, a.ready), kills: attrKills[a.idx]});
+    lines.push({name: a.name, color: a.color, won: winner ? (a.idx === winner.idx && a.alive) : false, why: whyLost, alt: alt, start: a.interp.pop, dead: a.dead, wounded: a.wounded, incapacitated: a.incapacitated||0, retreated: a.retreated||0, resurrected: a.totalResurrected||0, ready: Math.max(0, a.ready), kills: attrKills[a.idx]}); /* won requires STANDING: a fallen army is never decorated as victor on its own result screen, whatever any index says */
   });
   /* §18 final analysis additions */
   var abilityImpact = {};
@@ -2124,6 +2220,7 @@ function battleHTML(){
        without a word here once stranded a player on a silent screen; the
        invariant now is: no orders ⟺ a declared result, stated in place. */
     var bw = (m.winnerIdx !== null && m.winnerIdx !== undefined) ? m.armies[m.winnerIdx] : null;
+    if (bw && !bw.alive) bw = null; /* the victory banner never names a fallen army: praise and burial never share a name on a result screen */
     html += '<div class="card" style="border-top:3px solid var(--gold)"><p style="margin:.2em 0"><b class="gold">🏁 THE WAR IS OVER</b> — ' + (bw ? '<b style="color:' + bw.color + '">' + esc(bw.name) + ' WINS</b>' : '<b>NO VICTOR</b>') + '<br/><span class="small">' + esc(m.victoryType || m.endHow || "") + '</span></p></div>';
     /* THE DECISIVE TURN IS READ FIRST: the final turn's chronicle above is
        the result's story — the road to the Military History is one tap,
