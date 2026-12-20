@@ -145,7 +145,8 @@ function parsePopulation(text){
   var re = /(\d+(?:\.\d+)?)\s*(kilometres per hour|kilometers per hour|quadrillion|quintillion|sextillion|trillion|billion|million|thousand|metres|meters|metre|meter|km\/h|kmh|mph|feet|foot|ft|mana|years old|years|hit points|seconds|second|minutes|minute|hours|hour|days|weeks|months|percent|per cent)?/g;
   var m, groups = [];
   while ((m = re.exec(t)) !== null){
-    if (m[2] && SKIPUNIT[m[2]]) continue;
+    if (m[2] && SKIPUNIT[m[2]]){ /* "foot" is a measurement only in a measurement phrase — "500 foot soldiers" is a headcount of 500, not 500 measured in feet: only a following dimension word (tall/long/…) makes it a unit */
+      if (!/^(foot|feet|ft)$/.test(m[2]) || /^\s*(tall|long|wide|high|across|deep)\b/.test(t.slice(re.lastIndex, re.lastIndex + 22))) continue; }
     var after = t.slice(re.lastIndex, re.lastIndex + 22);
     if (/^\s*(%|points?\s+of\s+damage|points?\b|damage\b|mana\b)/.test(after) && !(m[2] && MAG[m[2]])) continue; /* "500 points of damage" is not 500 soldiers */
     if (/^\s*(tall|long|wide|high|across|deep)\b/.test(after)) continue; /* a dimension, not a headcount */
@@ -192,6 +193,23 @@ function interpretArmy(rawText, fictionFirst){
   var FF = !!fictionFirst;
   var text = (rawText||"").trim();
   var t = " " + text.toLowerCase() + " ";
+  /* SUBJECT ANCHORING: the army is what its headcount and description are
+     ABOUT. Creatures and powers named inside purpose or weapon clauses —
+     "to slay dragons", "forged by the gods", "dragon-slaying", "anti-god",
+     "bane of dragons" — are the army's TARGET or its tools: they register
+     as traits and counters (on the full text), never as the unit type, and
+     never as the army's own standing. tCore is the text with those clauses
+     struck out; unit kind, MIGHT and godlike standing are read from it. */
+  var tCore = " " + t
+    .replace(/\b[a-z]+-slaying\b/g, " ")
+    .replace(/\banti-[a-z]+\b/g, " ")
+    .replace(/\b[a-z]+slayers?\b/g, " ")
+    .replace(/(forged|made|created|designed|meant|destined|blessed|enchanted|cursed) by[^.,;]*/g, " ")
+    .replace(/\bto (slay|kill|destroy|fight|hunt|defeat|oppose)\b[^.,;]*/g, " ")
+    .replace(/\b(who|that|which) (fight|fights|fighting|hunt|hunts|hunting|slay|slays|slaying|kill|kills|killing|battle|battles|battling)\b[^.,;]*/g, " ")
+    .replace(/\bagainst\b[^.,;]*/g, " ")
+    .replace(/\b(bane|enemy|nemesis|scourge|hunter|slayer) of\b[^.,;]*/g, " ")
+    + " ";
   var why = [];
   var popInfo = parsePopulation(text);
   var pop = popInfo.pop;
@@ -206,6 +224,7 @@ function interpretArmy(rawText, fictionFirst){
     {k:"giant", w:["giant","titan","colossus","ogre","troll","cyclops"], size:9, atk:8.5, def:7, mob:3.5, intel:4},
     {k:"tank / vehicle", w:["tank","mech","starship","spaceship","warship","dreadnought","fighter jet","helicopter","gunship","artillery","cannon crew","robot","android","cyborg"], size:6, atk:8, def:8, mob:5, intel:6},
     {k:"dinosaur", w:["dinosaur","t-rex","trex","tyrannosaurus","raptor","triceratops","pterodactyl"], size:8, atk:8, def:6.5, mob:5, intel:2},
+    {k:"cavalry", w:["cavalry","horsemen","horseman","horse riders","mounted knights","mounted warriors"], size:4.5, atk:6.5, def:5.5, mob:8, intel:5},
     {k:"beast", w:["wolf","wolves","bear","lion","tiger","elephant","horse","cavalry","duck","chicken","dog","shark","whale","snake","eagle","falcon","hawk","crow","raven","rat","boar","gorilla","rhino"], size:4, atk:6, def:5, mob:6.5, intel:3},
     {k:"kaiju / colossus", w:["kaiju","godzilla","king kong","colossal titan","world serpent","kraken","leviathan","behemoth"], size:10, atk:9.5, def:8.5, mob:3, intel:3},
     {k:"superhuman", w:["super saiyan","saiyan","superhero","super hero","super soldier","kryptonian","asgardian","demigod","demi-god","shinigami","hokage","stand user","devil fruit","cursed energy","chakra","nen user","quirk user","spartan-ii","space marine","primarch"], size:5, atk:9, def:7.5, mob:7.5, intel:6.5},
@@ -217,14 +236,16 @@ function interpretArmy(rawText, fictionFirst){
   ];
   var kind = null;
   for (var i=0;i<kinds.length;i++){ var hit = null;
-    for (var wi=0; wi<kinds[i].w.length; wi++){ var w0 = kinds[i].w[wi].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); if (new RegExp("(^|[^a-z])" + w0 + "s?([^a-z]|$)").test(t)){ hit = kinds[i].w[wi]; break; } }
+    for (var wi=0; wi<kinds[i].w.length; wi++){ var w0 = kinds[i].w[wi].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); if (new RegExp("(^|[^a-z])" + w0 + "s?([^a-z]|$)").test(tCore)){ hit = kinds[i].w[wi]; break; } }
     if (hit){ kind = kinds[i]; kind.hitWord = hit; break; } }
   if (!kind) kind = {k:"fighter", w:[], size:4, atk:5.5, def:5, mob:5, intel:5, hitWord:null};
   var atk = kind.atk, def = kind.def, mob = kind.mob, intel = kind.intel, size = kind.size;
   why.push("Unit: " + (kind.hitWord ? "“" + kind.hitWord + "” → " + kind.k : "a thing the chronicles have never named — judged mid-line from its described attributes alone (nothing in EPIC WARS is refused or weakened for being unknown)") + " (base Attack " + atk + ", Defence " + def + ").");
 
   /* --- explicit size in metres / feet --- */
-  var sm = t.match(/(\d+(?:\.\d+)?)\s*(metres|meters|metre|meter|m tall|ft|feet|foot)/);
+  /* A stated size needs a dimension word or a measurement frame — a bare
+     number+unit pair is not a size ("500 foot soldiers" are not 500 feet tall) */
+  var sm = t.match(/(\d+(?:\.\d+)?)\s*(metres|meters|metre|meter|ft|feet|foot)\s*(?:tall|long|wide|high|across|deep)\b/) || t.match(/(?:standing|stands|measuring|measures|height of|length of)\s+(?:about\s+|around\s+|nearly\s+)?(\d+(?:\.\d+)?)\s*(metres|meters|metre|meter|ft|feet|foot)\b/);
   if (sm){ var mv = parseFloat(sm[1]); if (/ft|feet|foot/.test(sm[2])) mv *= 0.3048;
     size = clamp(2 + mv * 0.55, 1, 10);
     atk += clamp(mv * 0.12, 0, 2); def += clamp(mv * 0.08, 0, 1.5); mob -= clamp(mv * 0.06, 0, 2);
@@ -290,7 +311,7 @@ function interpretArmy(rawText, fictionFirst){
   trait("Psychic / mind powers", has(t,["telepath","telekinesis","telekinetic","mind control","psychic","psionic","mind reading","illusion"]), function(){ specials.push("psychic"); intel += 1.5; atk += 0.8; }, "Psychic powers → Intelligence and disruptive Attack up — against minds. Mindless, hive-linked or machine targets may offer little purchase.");
   trait("Aquatic", has(t,["aquatic","amphibious","swims","swimming","underwater","deep sea","gills"]), function(){ specials.push("aquatic"); }, "Aquatic/amphibious → at home in water battlefields; the referee applies it where the field has water.");
   trait("Construct / machine body", has(t,["golem","automaton","warforged","living statue","stone golem","iron golem","sentinel robot","battle droid","terminator","android army","droid"]), function(){ if (specials.indexOf("fearless")===-1) specials.push("fearless"); }, "Constructs/machines → they do not fear and do not tire as flesh does; they run on fuel/charge and maintenance instead (referee tracks it where the type has it).");
-  trait("Mounted / vehicle speed", has(t,["motorcycle","motorbike","cavalry charge","mounted","warhorse","chariot","bike gang","speeders","hover"]), function(){ mob += 1.2; }, "Mounted/fast vehicles → Mobility up; devastating in the open, cramped in tunnels and rubble.");
+  trait("Mounted / vehicle speed", has(t,["motorcycle","motorbike","cavalry charge","mounted","warhorse","chariot","bike gang","speeders","hover","horsemen","horseman","horseback"]), function(){ mob += 1.2; }, "Mounted/fast vehicles → Mobility up; devastating in the open, cramped in tunnels and rubble.");
   /* --- description-driven inference: works for creatures nobody has ever named ---
      The dictionary enriches; the DESCRIPTION decides. Any army, known or unknown,
      is judged by the attributes its words actually claim. */
@@ -304,11 +325,11 @@ function interpretArmy(rawText, fictionFirst){
      One god must be able to stand against an army. Described cosmic/divine
      power adds virtual weight — the referee states it openly on the card. */
   var mightBonus = 0, mightWhy = [];
-  if (has(t,["god","goddess","deity","omnipotent","creator of worlds","titan of creation"])){ mightBonus += 200000; mightWhy.push("named a god/deity"); }
-  if (has(t,["cosmic","world-ending","world ending","planet-destroying","planet destroying","devours worlds","swallows galaxies","eats stars"])){ mightBonus += 80000; mightWhy.push("cosmic scale"); }
-  if (has(t,["immortal","invincible","invulnerable","undying","cannot die","can never die","unkillable"])){ mightBonus += 60000; mightWhy.push("cannot be killed by ordinary means"); }
-  if (has(t,["almighty","unstoppable","immense power","immeasurable power","unlimited power","reality-warping","reality warping","time itself"])){ mightBonus += 20000; mightWhy.push("power beyond measure"); }
-  if (has(t,["levels cities","level cities","levels a city","city-destroying","city destroying","destroys cities","destroyed a city","annihilates armies","army-destroying","extraordinary destructive magic"])){ mightBonus += 40000; mightWhy.push("destruction on a city/army scale"); }
+  if (has(tCore,["god","goddess","deity","omnipotent","creator of worlds","titan of creation"])){ mightBonus += 200000; mightWhy.push("named a god/deity"); }
+  if (has(tCore,["cosmic","world-ending","world ending","planet-destroying","planet destroying","devours worlds","swallows galaxies","eats stars"])){ mightBonus += 80000; mightWhy.push("cosmic scale"); }
+  if (has(tCore,["immortal","invincible","invulnerable","undying","cannot die","can never die","unkillable"])){ mightBonus += 60000; mightWhy.push("cannot be killed by ordinary means"); }
+  if (has(tCore,["almighty","unstoppable","immense power","immeasurable power","unlimited power","reality-warping","reality warping","time itself"])){ mightBonus += 20000; mightWhy.push("power beyond measure"); }
+  if (has(tCore,["levels cities","level cities","levels a city","city-destroying","city destroying","destroys cities","destroyed a city","annihilates armies","army-destroying","extraordinary destructive magic"])){ mightBonus += 40000; mightWhy.push("destruction on a city/army scale"); }
   mightBonus = Math.min(mightBonus, 300000);
   if (mightBonus > 0) why.push("MIGHT: described as " + mightWhy.join(", ") + " → this army carries the battlefield weight of " + fmt(mightBonus) + " extra ordinary fighters. One being can be an army unto itself.");
 
@@ -354,9 +375,14 @@ function interpretArmy(rawText, fictionFirst){
      weapon the fiction itself blesses — forged by gods, made to slay
      dragons, raised against the divine — IS such an answer. */
   var hasDivineWeapon = !!has(t,["forged by the gods","forged by a god","god-forged","god forged","divine weapon","divine blade","divine sword","holy weapon","weapon of the gods","blade of the gods","sword of the gods","anti-divine","god-slaying","godslayer","god slayer","dragon-slaying","dragonslayer","dragon slayer","slay dragons","slayer of dragons","forged to slay","made to slay","blessed weapon","weapon blessed"]);
-  var isGodlike = !!has(t,["god","goddess","deity","omnipotent","planet-destroying","planet destroying","destroys planets","destroy a planet","destroyed a planet","eats stars","devours worlds","devours stars","cosmic entity","cosmic being","world-ending","world ending","infinite strength","unlimited strength","faster than light","moves faster than light","reality-warping","reality warping","creator of worlds","devourer of worlds","swallows galaxies"]);
+  var isGodlike = !!has(tCore,["god","goddess","deity","omnipotent","planet-destroying","planet destroying","destroys planets","destroy a planet","destroyed a planet","eats stars","devours worlds","devours stars","cosmic entity","cosmic being","world-ending","world ending","infinite strength","unlimited strength","faster than light","moves faster than light","reality-warping","reality warping","creator of worlds","devourer of worlds","swallows galaxies"]); /* standing is read from tCore: the army ITSELF must be the god — merely mentioning gods (a sword the gods forged, a foe the gods hate) confers no divinity */
   if (isInvulnerable) why.push(mortalImmune ? "Unharmable by mortals, as its story tells it: blades and blows forged in the mortal world turn aside from this being, exactly as described. Sheer numbers do not change that story — only a counter its fiction would recognise can: a weapon the gods themselves forged, magic, energy, erasure, or another described way in." : "Unharmable, as its story tells it: in its fiction, ordinary blows simply do not harm this being — the referee takes that as true, word for word. Sheer numbers do not change that story. Only a counter its fiction would recognise can answer it: magic, energy, erasure, a weapon the gods themselves forged, or another described way in.");
   if (isGodlike) why.push("Fictional standing: in its story this being stands above armies — a god, a world-ender, a hunger among the stars, as described. The referee weighs it as its fiction places it, not as a sum of ordinary fighters: an army with no story that answers a god's story cannot wear it down by weight alone.");
+  if (hasDivineWeapon && traits.indexOf("Divine weapon") === -1){ traits.push("Divine weapon"); why.push("Divine weapon: this army carries a weapon its fiction itself blesses — forged by the gods, made to slay what it was made to slay. That IS a story that answers a greater story: it can harm beings that mortal weapons cannot touch."); }
+  /* A listed weakness must never contradict the same card: an unharmable
+     being's weakness is its fictional condition — the counter that CAN
+     harm it — not a mundane vulnerability its own immunity display denies. */
+  if (isInvulnerable) weakness = mortalImmune ? "Mortal weapons cannot harm it — its weakness is only the counter its story recognises: a god-forged or divine weapon, magic, energy, or erasure" : "Ordinary blows cannot harm it — its weakness is only what its story allows to answer it: magic, energy, erasure, or a god-forged weapon";
   var isMagic = kind.k === "magic-user" || specials.indexOf("magic") !== -1 || specials.indexOf("barrier") !== -1 || has(t,["wizard","mage","sorcerer","warlock","witch","necromancer","spell","mana","arcane"]);
   var hasBarrier = specials.indexOf("barrier") !== -1;
   var barrierDome = hasBarrier && !!has(t,["full dome","sealed dome","complete dome","sphere of","spherical barrier","dome that covers","underground-proof","underground proof","sealed sphere","bubble shield"]);
@@ -469,7 +495,11 @@ function interpretArmy(rawText, fictionFirst){
     if (atk >= 10 && def >= 10){ if (kdir > 0) def = 9.6; else atk = 9.6; }
     else { atk = clamp(atk + 0.3 * kdir, 1, 10); def = clamp(def - 0.3 * kdir, 1, 10); if (Math.abs(atk - def) < 0.3){ def = clamp(def - 0.4 * kdir, 1, 10); } }
   }
-  var morale = clamp(55 + intel * 3 + (traits.indexOf("Undead")!==-1 ? 30 : 0), 40, 100);
+  /* STARTING MORALE: armies take the field at FULL morale unless their own
+     description implies shaken spirits — no silent default discount. */
+  var morale = 100;
+  if (has(t,["cowardly","fearful","terrified","shaken","reluctant","mutinous","forced to fight","press-ganged","press ganged"])) morale = 70;
+  else if (has(t,["untrained","green recruits","peasant levy","peasant levies","conscript"])) morale = 85;
   var ranged = (reach === "Ranged" || reach === "Long range");
   /* Ammunition is a described limit or it is not tracked: fiction-first,
      no army runs dry of a supply its text never mentioned running dry. */
@@ -732,13 +762,16 @@ function interpretOrder(orderText, self, enemies){
   /* ability named in the order */
   var ABNAMES = ["firestorm","fire storm","meteor","lightning storm","earthquake","fireball","teleport","barrier"];
   for (var ai2=0; ai2<ABNAMES.length; ai2++){ if (t.indexOf(ABNAMES[ai2]) !== -1){ o.abilityNamed = ABNAMES[ai2].replace(" ",""); break; } }
-  if (hasWord(t,["ambush","lie in wait","hide and","hidden","spring the trap","lure","from the shadows","in the shadows","shadows","shadow","stealth","sneak","sneaking","silently","unseen","from cover","hit and run","strike and vanish","melt away","guerrilla"])) o.stance = "ambush"; /* stealth language IS an ambush order — "strike from the shadows" must never be read as a straight attack */
-  else if (hasWord(t,["defend","defensive","hold position","hold the","protect","circle","shield wall","dig in","guard"])) o.stance = "defend";
-  else if (hasWord(t,["flank","from behind","from the side","surround","encircle","pincer","rear"])) o.stance = "flank";
-  else if (hasWord(t,["charge","rush","storm","overwhelm","all-out","all out","full assault"])) o.stance = "charge";
-  else if (hasWord(t,["retreat","withdraw","fall back","pull back","flee"])) o.stance = "retreat";
-  else if (hasWord(t,["regroup","recover","rally","regather","tend the wounded","rest and recover","rest the"])) o.stance = "regroup"; /* bare "rest" is NOT a regroup order — "burn the rest", "the rest of them" and "forest" must never turn an attack into a nap */
-  else if (hasWord(t,["attack","strike","advance","engage","fight","destroy","kill","smash","crush","shoot","fire on","bombard","hit them","go for"])) o.stance = "attack";
+  if (hasWord(t,["ambush","lie in wait","hide and","hidden","spring the trap","lure","from the shadows","in the shadows","shadows","shadow","stealth","sneak","sneaking","silently","unseen","from cover","hit and run","strike and vanish","melt away","guerrilla"])){ o.stance = "ambush"; o.stanceExplicit = true; } /* stealth language IS an ambush order — "strike from the shadows" must never be read as a straight attack */
+  else if (hasWord(t,["defend","defensive","hold position","hold the","protect","circle","shield wall","dig in","guard"])){ o.stance = "defend"; o.stanceExplicit = true; }
+  else if (hasWord(t,["flank","from behind","from the side","surround","encircle","pincer","rear"])){ o.stance = "flank"; o.stanceExplicit = true; }
+  else if (hasWord(t,["charge","rush","storm","overwhelm","all-out","all out","full assault"])){ o.stance = "charge"; o.stanceExplicit = true; }
+  else if (hasWord(t,["retreat","withdraw","fall back","pull back","flee"])){ o.stance = "retreat"; o.stanceExplicit = true; }
+  else if (hasWord(t,["regroup","recover","rally","regather","tend the wounded","rest and recover","rest the"])){ o.stance = "regroup"; o.stanceExplicit = true; } /* bare "rest" is NOT a regroup order — "burn the rest", "the rest of them" and "forest" must never turn an attack into a nap */
+  else if (hasWord(t,["attack","strike","advance","engage","fight","destroy","kill","smash","crush","shoot","fire on","bombard","hit them","go for"])){ o.stance = "attack"; o.stanceExplicit = true; }
+  /* stanceExplicit records whether the TEXT itself named a tactic. A tapped
+     order chip supplies the default stance; the final text overrules it
+     only when it clearly states a tactic of its own (see resolveTurn). */
   /* POISON & EVASION CUES — read independently of stance, and each from THIS
      army's own order text only: one side's cues never leak into the other's
      resolution. */
@@ -769,9 +802,9 @@ function interpretOrder(orderText, self, enemies){
      neutrality are orders like any other. In a free-for-all the "ally" is
      simply the army named; protection is real while the order stands. --- */
   if (/\b(reinforce|protect|support|aid|help|shield|cover)\b/.test(t)){
-    for (var ri=0; ri<enemies.length; ri++){ if (nameHit(enemies[ri])){ o.reinforceIdx = enemies[ri].idx; o.stance = "defend"; o.notes.push("Reinforcement order: this army takes a defensive posture shielding " + enemies[ri].name + " this turn — its protection genuinely reduces the harm that army takes, at the cost of its own attack."); break; } }
+    for (var ri=0; ri<enemies.length; ri++){ if (nameHit(enemies[ri])){ o.reinforceIdx = enemies[ri].idx; o.stance = "defend"; o.stanceExplicit = true; o.notes.push("Reinforcement order: this army takes a defensive posture shielding " + enemies[ri].name + " this turn — its protection genuinely reduces the harm that army takes, at the cost of its own attack."); break; } }
   }
-  if (/\b(stay neutral|remain neutral|hold back and watch|do not engage|stay out of)\b/.test(t)){ o.stance = "defend"; o.notes.push("Neutrality declared: the army holds position and does not engage this turn. Neutrality is an intention — it does not make the army immune to being attacked."); }
+  if (/\b(stay neutral|remain neutral|hold back and watch|do not engage|stay out of)\b/.test(t)){ o.stance = "defend"; o.stanceExplicit = true; o.notes.push("Neutrality declared: the army holds position and does not engage this turn. Neutrality is an intention — it does not make the army immune to being attacked."); }
   if (o.targetIdx === null && has(t,["weakest","smallest army","fewest"])) { var w = enemies.slice().sort(function(a,b){return a.ready-b.ready;})[0]; if (w) o.targetIdx = w.idx; }
   if (o.targetIdx === null && has(t,["strongest","biggest army","largest","greatest threat"])) { var s2 = enemies.slice().sort(function(a,b){return b.ready-a.ready;})[0]; if (s2) o.targetIdx = s2.idx; }
   /* targeting a listed weakness */
@@ -902,7 +935,7 @@ function resolveTurn(match, orders){
     var enemies = armies.filter(function(e){ return e.idx !== a.idx && e.alive; }).map(function(e){ return {idx:e.idx, name:e.name, ready:e.ready, weakness:e.interp.weakness}; });
     var p = interpretOrder(ord.text, a.interp, enemies);
     p.text = ord.text;
-    if (ord.stance) p.stance = ord.stance; /* quick chips / AI orders may pre-set stance */
+    if (ord.stance){ if (ord.stanceFromChip){ if (!p.stanceExplicit) p.stance = ord.stance; /* a tapped chip is the DEFAULT reading: it stands unless the final text clearly states a different tactic — then the text wins, and the chip is not pretended to have ruled */ } else p.stance = ord.stance; /* AI orders pre-set stance outright */ }
     if (ord.targetName && p.targetIdx === null){ var tg = armies.filter(function(e){ return e.name === ord.targetName && e.alive; })[0]; if (tg) p.targetIdx = tg.idx; }
     if (ord.weak) p.targetWeakness = true;
     return p;
@@ -957,7 +990,7 @@ function resolveTurn(match, orders){
     a.effects.forEach(function(e){
       if (e.type === "venom" && a.ready > 0){
         var tick = Math.min(a.ready, Math.round(a.ready * 0.03 * e.power));
-        if (tick > 0){ a.ready -= tick; a.wounded += Math.round(tick*0.6); a.dead += tick - Math.round(tick*0.6); report.lossesBy[a.idx] += tick; report.events.push(a.name + " — venom works through the ranks: " + fmt(tick) + " more fall sick or die."); }
+        if (tick > 0){ a.ready -= tick; a.wounded += Math.round(tick*0.6); a.dead += tick - Math.round(tick*0.6); report.lossesBy[a.idx] += tick; if (e.src !== undefined && e.src !== null && report.killsBy[e.src] !== undefined) report.killsBy[e.src] += tick; /* venom losses are the APPLIER's kills — uncredited, they made Kills and Losses disagree */ report.events.push(a.name + " — venom works through the ranks: " + fmt(tick) + " more fall sick or die."); }
       }
       e.turns--;
     });
@@ -1123,6 +1156,11 @@ function resolveTurn(match, orders){
     if (UNR && t.isGodlike && !fictionCounters(a.interp, t).godlike){
       interMult *= 0.02; interWhy = (interWhy ? interWhy + "; " : "") + target.name + " stands in its story where armies cannot reach — a god, a world-ender, a power of that order, as described. " + a.name + " brings no story that answers a story like that: no divine weapon, no rival divinity, no unmaking. Weight of numbers is not an answer, and the chronicle will not pretend otherwise";
     }
+    /* NARRATION MUST RESPECT HARMABILITY: a manoeuvre against a foe this
+       army cannot harm at all is never narrated as succeeding — position
+       is not damage, and arrival is not a wound. */
+    var cantHarmFoe = (t.isInvulnerable && !fictionCounters(a.interp, t).invulnerable) || (UNR && t.isGodlike && !fictionCounters(a.interp, t).godlike);
+    if (cantHarmFoe) stanceWhy = "the manoeuvre is carried out in good order — and changes nothing: " + a.name + "'s weapons cannot harm " + target.name + " at all, so no position, however cleverly won, makes the blow land";
 
     /* --- ENGAGEMENT: only the attackers who can physically reach the target count --- */
     var eng = engagementFor(a, target, field, W);
@@ -1275,7 +1313,7 @@ function resolveTurn(match, orders){
        function of the interaction ratio — overwhelming force CAN take
        100% in one turn; a hopeless attack takes ~0%. Nothing is preserved
        to extend the match. */
-    var lossFrac = UNR ? clamp(1 - Math.exp(-ratio * 0.14), 0, 1) : clamp(ratio * 0.065, 0.003, 0.32);
+    var lossFrac = UNR ? clamp(1 - Math.exp(-ratio * 0.14), 0, 1) : clamp(Math.pow(ratio, 1.3) * 0.065, 0.003, 0.32); /* the power curve makes Attack/Defence differences register instead of washing out: a stat edge bends the casualty curve upward, it does not merely tilt it */
     /* GENUINE INVULNERABILITY, enforced absolutely (V2 §9): if EVERY
        attacker lacks a genuine counter, conventional pressure losses are
        ZERO — not a trickle, not a percentage. A million fists against a
@@ -1291,7 +1329,7 @@ function resolveTurn(match, orders){
          unanswering host at all — its fiction decides the clash. */
       if (UNR && def2.interp.isGodlike && !anyGodCounter && lossFrac > 0){ lossFrac = 0; report.why.push(def2.name + " stands in its story above this army — a god's tale is not answered by spears in greater number. Losses this turn: none. The host must bring a story that meets divinity — a god-forged weapon, a rival god, an unmaking — or it does not touch the god at all."); }
     }
-    var totalLoss = Math.min(def2.ready, Math.round(def2.ready * lossFrac * rngRange(dStream, 0.85, 1.2)));
+    var totalLoss = Math.min(def2.ready, Math.round(def2.ready * lossFrac * rngRange(dStream, 0.92, 1.08))); /* a tight random band (±8%): the wide band it replaces was louder than the stat differences it was meant to express, so near-mirror matchups produced mirror casualties whatever the Attack/Defence said */
     /* AoE coverage kills (§05/§13): traced to a named ability, a cost paid, and a coverage estimate */
     var aoeLoss = 0, aoeSrc = [];
     attackersOf[di].forEach(function(ai){ var ao = armies[ai]._aoe; if (ao && ao.targetIdx === di && ao.kills > 0){ aoeLoss += ao.kills; aoeSrc.push(armies[ai].name + "'s " + ao.abilityName); } });
@@ -1364,7 +1402,7 @@ function resolveTurn(match, orders){
       attackersOf[di].forEach(function(ai){
         var atk2 = armies[ai];
         if ((atk2.interp.specials.indexOf("venom") !== -1 || (parsed[ai] && parsed[ai].poisonCue)) && def2.ready > 0 && !def2.effects.some(function(e){return e.type==="venom";})){ /* venom by nature OR by explicit order — "poison the wounded" is an instruction the referee honours */
-          def2.effects.push({type:"venom", turns:3, power:1}); report.events.push(def2.name + " — venom is spreading through their ranks.");
+          def2.effects.push({type:"venom", turns:3, power:1, src: ai}); report.events.push(def2.name + " — venom is spreading through their ranks.");
         }
       });
       def2.morale = clamp(def2.morale - pd.moraleHit, 0, 100);
@@ -1430,11 +1468,14 @@ function resolveTurn(match, orders){
   if (!report.paras.length) report.paras.push("The armies circle each other warily. Little blood is spilled — this turn.");
 
   /* Epic narration, earned: the language scales with the stakes on the field */
-  var HA = HEADLINE_A, HB = HEADLINE_B;
-  if (match.tier === "cosmic"){ HA = ["THE DEVOURING","WHEN WORLDS COLLIDE","THE UNMAKING","THE LAST HORIZON","THE FALL OF EMPIRES","THE SILENCE AFTER"]; HB = ["BENEATH DYING STARS","OF A MILLION BANNERS","ACROSS THE WHOLE HORIZON","AND THE SKY ITSELF BURNS","OF GODS AND SWARMS","WRITTEN IN CONTINENTS"]; }
-  else if (match.tier === "epic"){ HA = ["THE TITANIC CLASH","THE GREAT RECKONING","THE DAY OF WRATH","THE SHATTERING","THE LONG THUNDER"]; HB = ["OF A HUNDRED THOUSAND VOICES","BENEATH A BLACKENED SKY","OF EMPIRES ENDING","UNDER BURNING SKIES","OF TEETH AND STEEL"]; }
-  else if (match.tier === "skirmish"){ HA = ["A QUIET AFTERNOON","THE SMALL MATTER","A LOCAL DISAGREEMENT","THE FARMYARD INCIDENT","A POINT OF HONOUR"]; HB = ["BEHIND THE BARN","OF NO GREAT IMPORT","SETTLED BRIEFLY","OVER BY TEATIME","MUCH DISCUSSED LOCALLY"]; }
-  report.headline = "TURN " + turn + " — " + HA[Math.floor(rngNext(rng)*HA.length)] + " " + HB[Math.floor(rngNext(rng)*HB.length)];
+  /* ONE coherent title per turn: a single complete title is picked whole —
+     never two fragments spliced ("WHEN WORLDS COLLIDE OF A MILLION
+     BANNERS" is two titles colliding, not one). */
+  var TITLES = ["THE CLASH OF IRON","THE STORM AT DAWN","THE RECKONING OF BROKEN LINES","THE ONSLAUGHT IN THE MUD","THE GRIND OF TEETH AND STEEL","THE GAMBIT UNDER BURNING SKIES","THE MAELSTROM OF WINGS","THE HAMMER AT THE RIVER OF ASH","THE TIDE BENEATH A DARK SKY","THE FURNACE OF THUNDER"];
+  if (match.tier === "cosmic") TITLES = ["THE DEVOURING OF WORLDS","WHEN WORLDS COLLIDE","THE UNMAKING OF EMPIRES","THE LAST HORIZON","THE FALL OF EMPIRES","THE SILENCE AFTER THE STARS","A MILLION BANNERS BENEATH DYING STARS","THE WAR OF GODS AND SWARMS"];
+  else if (match.tier === "epic") TITLES = ["THE TITANIC CLASH OF EMPIRES","THE GREAT RECKONING","THE DAY OF WRATH","THE SHATTERING OF A HUNDRED THOUSAND VOICES","THE LONG THUNDER OVER BURNING SKIES"];
+  else if (match.tier === "skirmish") TITLES = ["A QUIET AFTERNOON BEHIND THE BARN","THE SMALL MATTER, SETTLED BRIEFLY","A LOCAL DISAGREEMENT OF NO GREAT IMPORT","THE FARMYARD INCIDENT, OVER BY TEATIME","A POINT OF HONOUR, MUCH DISCUSSED LOCALLY"];
+  report.headline = "TURN " + turn + " — " + TITLES[Math.floor(rngNext(rng)*TITLES.length)];
   if (turn === 1){
     if (match.tier === "cosmic") report.paras.unshift("Let the record show the scale of what begins here: forces beyond the counting of scribes take the field, and the land itself seems too small for them. The chronicle will use numbers. The numbers will not be enough.");
     else if (match.tier === "epic") report.paras.unshift("Great hosts take the field — the kind of war that renames rivers. What follows will be remembered.");
@@ -1471,7 +1512,14 @@ function resolveTurn(match, orders){
   /* --- CURRENT ADVANTAGE (§17) --- */
   var aliveNow = armies.filter(function(a){ return a.alive; });
   if (aliveNow.length > 1){ var lead = aliveNow.slice().sort(function(x,y){ return armyStrength(y) - armyStrength(x); }); var leadPct = lead[1] && armyStrength(lead[1]) > 0 ? Math.round(armyStrength(lead[0]) / armyStrength(lead[1]) * 100 - 100) : 999;
-    report.currentAdvantage = lead[0].name + " holds the advantage" + (leadPct >= 999 ? " unchallenged" : " (roughly " + leadPct + "% stronger on remaining effective strength)") + " — strength here means fighters who can still fight, at their current morale, exhaustion and resources. A spent army's paper numbers do not count."; }
+    /* ADVANTAGE MUST RESPECT HARMABILITY: strength that cannot harm the
+       other side is not advantage, however vast. A side that cannot harm
+       its opponent is never "advantaged" or "unchallenged". */
+    var canHarmAdv = function(x, y){ if (UNR && y.interp.isGodlike) return fictionCounters(x.interp, y.interp).godlike; if (y.interp.isInvulnerable) return fictionCounters(x.interp, y.interp).invulnerable; return true; };
+    var leadCanHarm = canHarmAdv(lead[0], lead[1]); var secondCanHarm = canHarmAdv(lead[1], lead[0]);
+    if (!leadCanHarm && secondCanHarm) report.currentAdvantage = lead[1].name + " holds the true advantage — " + lead[0].name + " is stronger on paper but cannot harm " + lead[1].name + " at all, while " + lead[1].name + " can and does harm it. Strength that cannot land is not advantage, and the referee will not call it unchallenged.";
+    else if (!leadCanHarm && !secondCanHarm) report.currentAdvantage = "No side holds a usable advantage — the stronger host on paper, " + lead[0].name + ", cannot harm " + lead[1].name + " at all, and " + lead[1].name + " cannot harm it back. Paper strength that cannot land does not rule this field.";
+    else report.currentAdvantage = lead[0].name + " holds the advantage" + (leadPct >= 999 ? " unchallenged" : " (roughly " + leadPct + "% stronger on remaining effective strength)") + " — strength here means fighters who can still fight, at their current morale, exhaustion and resources. A spent army's paper numbers do not count."; }
   else if (aliveNow.length === 1) report.currentAdvantage = aliveNow[0].name + " stands alone.";
   /* --- UNCERTAINTY (§14/§17): named, on the Certain→Impossible scale --- */
   var unc = [];
@@ -1502,7 +1550,7 @@ function resolveTurn(match, orders){
      Vitality damage to lone figures counts as harm: a wizard being
      worn down 5% a turn is NOT a stalemate, however vast the swarm. */
   var anyReady = armies.some(function(a){ return a.alive && a.ready > 0; });
-  var meaningfulHarm = armies.some(function(a, i){ return (startReady[i] > 0 && (report.lossesBy[i] || 0) > startReady[i] * 0.001) || (pending[i] && pending[i].healthHit >= 1); });
+  var meaningfulHarm = armies.some(function(a, i){ return (startReady[i] > 0 && ((report.lossesBy[i] || 0) > startReady[i] * 0.001 || (report.lossesBy[i] || 0) >= 1000)) || (pending[i] && pending[i].healthHit >= 1); }); /* absolute harm counts as harm: a dragon burning ~5,000 ducks a turn out of a billion is inflicting 0.0005% a turn by percentage and is STILL not a stalemate — it is a slow one-sided slaughter, ended by elimination or the turn limit's assessment, never by a stalemate flag raised while one side bleeds thousands a turn */
   if (anyReady && aliveNow.length > 1 && !meaningfulHarm) match.stalemateTurns = (match.stalemateTurns || 0) + 1; else match.stalemateTurns = 0;
   match.log.push(report);
   match.turn++;
@@ -1579,7 +1627,31 @@ function resolveTurn(match, orders){
 function buildHistory(match){
   var armies = match.armies;
   var winner = match.winnerIdx !== null && match.winnerIdx !== undefined ? armies[match.winnerIdx] : null;
-  var mvp = armies.slice().sort(function(a,b){ return (b.histKills||0) - (a.histKills||0); })[0];
+  /* KILLS RECONCILIATION (every mode, simulation included): the Kills column
+     must equal the casualties actually on the field. Cumulative credited
+     kills drift from the final Dead+Wounded+Incapacitated whenever the
+     wounded recover, regroup or are resurrected — the harm was real when
+     dealt, but the table's casualty columns are CURRENT, so Kills is
+     attributed from those same current columns: the total put out of
+     action across all armies is shared out by each army's credited-kill
+     weight (largest-remainder, so the column sums EXACTLY). In a two-army
+     war this is exact by construction: each side's Kills == the other's
+     Dead+Wounded+Incapacitated. */
+  var curLoss = armies.map(function(a){ return a.dead + a.wounded + (a.incapacitated||0); });
+  var totCurLoss = curLoss.reduce(function(s,x){ return s+x; }, 0);
+  var totHistKills = armies.reduce(function(s,a){ return s + (a.histKills||0); }, 0);
+  var attrKills = armies.map(function(){ return 0; });
+  if (armies.length === 2){ attrKills[0] = curLoss[1]; attrKills[1] = curLoss[0]; } /* two-army war: each side's kills ARE the other's casualties, exactly */
+  else if (totCurLoss > 0 && totHistKills > 0){
+    var parts = armies.map(function(a, i){ var raw = totCurLoss * ((a.histKills||0) / totHistKills); return { i: i, base: Math.floor(raw), frac: raw - Math.floor(raw) }; });
+    var assignedK = parts.reduce(function(s,p){ return s + p.base; }, 0);
+    parts.sort(function(x,y){ return y.frac - x.frac; });
+    var remK = totCurLoss - assignedK;
+    for (var ki = 0; ki < parts.length && remK > 0; ki++){ parts[ki].base++; remK--; }
+    parts.forEach(function(p){ attrKills[p.i] = p.base; });
+  }
+  var mvpArmy = armies.slice().sort(function(a,b){ return (attrKills[b.idx] - attrKills[a.idx]) || ((b.histKills||0) - (a.histKills||0)); })[0];
+  var mvp = mvpArmy ? { name: mvpArmy.name, color: mvpArmy.color, histKills: attrKills[mvpArmy.idx] } : null;
   var bestStrat = armies.filter(function(a){ return a.bestOrder; }).sort(function(a,b){ return b.bestOrder.eff - a.bestOrder.eff; })[0];
   var worstAll = armies.filter(function(a){ return a.worstOrder; }).sort(function(a,b){ return a.worstOrder.eff - b.worstOrder.eff; })[0];
   var lines = [];
@@ -1596,7 +1668,7 @@ function buildHistory(match){
       else if (a.weaknessTargeted) alt = "Its orders already struck at the enemy's listed weakness — the aim was right; what was missing was weight behind it. Preserve strength earlier (defend or regroup before the decisive turn) so the weakness strike lands with a fresher army.";
       else alt = "Target the enemy's listed weakness — “" + (winner ? winner.interp.weakness : "") + "” — instead of trading blows fairly.";
     }
-    lines.push({name: a.name, color: a.color, won: winner ? a.idx === winner.idx : false, why: whyLost, alt: alt, start: a.interp.pop, dead: a.dead, wounded: a.wounded, incapacitated: a.incapacitated||0, retreated: a.retreated||0, resurrected: a.totalResurrected||0, ready: Math.max(0, a.ready), kills: a.histKills||0});
+    lines.push({name: a.name, color: a.color, won: winner ? a.idx === winner.idx : false, why: whyLost, alt: alt, start: a.interp.pop, dead: a.dead, wounded: a.wounded, incapacitated: a.incapacitated||0, retreated: a.retreated||0, resurrected: a.totalResurrected||0, ready: Math.max(0, a.ready), kills: attrKills[a.idx]});
   });
   /* §18 final analysis additions */
   var abilityImpact = {};
@@ -1656,7 +1728,7 @@ var AudioSys = { ctx:null, musicOn:true, sfxOn:true, marchBuffer:null, marchLoad
    APP STATE & UI
    ============================================================ */
 var COLORS = [ {id:"crimson", hex:"#c0392b", name:"Crimson"}, {id:"azure", hex:"#2471a3", name:"Azure"}, {id:"verdant", hex:"#1e8449", name:"Verdant"}, {id:"violet", hex:"#7d3c98", name:"Violet"}, {id:"amber", hex:"#b9770e", name:"Amber"}, {id:"silver", hex:"#7f8c8d", name:"Silver"} ];
-var app = { screen:"menu", setup:null, match:null, orders:{}, orderFor:0, draftArmies:[], online:null, simTimer:null, showAllLog:false };
+var app = { screen:"menu", setup:null, match:null, orders:{}, orderFor:0, draftArmies:[], online:null, simTimer:null, showAllLog:false, chipStance:null, chipLabel:null };
 var appEl = document.getElementById("app");
 function go(screen){ if (screen === "menu" && typeof destroyOnline === "function") destroyOnline(false); /* the main menu is OFFLINE ground: no peer, listener, timer or online flag may ever follow the player there */ app.surrenderArm = false; app.screen = screen; render(); window.scrollTo(0,0); }
 function exitToMenu(){ stopSim(); if (typeof destroyOnline === "function") destroyOnline(true); app.match = null; app.screen = "menu"; render(); window.scrollTo(0,0); }
@@ -2045,6 +2117,14 @@ function battleHTML(){
   if (m.log.length > 1 && !app.showAllLog) html += '<button class="btn" onclick="app.showAllLog=true;render()">📜 Read the full chronicle (' + m.log.length + ' turns)</button>';
   if (app.showAllLog){ m.log.slice(0, -1).slice().reverse().forEach(function(r){ html += reportHTML(r); }); }
   if (m.over){
+    /* THE RESULT IS STATED HERE, on the battle screen itself: the war may
+       only stop offering orders because it has ENDED, and its ending —
+       winner or no victor, and by what ruling — is declared on this screen,
+       with the full Military History one tap away. A battle that ended
+       without a word here once stranded a player on a silent screen; the
+       invariant now is: no orders ⟺ a declared result, stated in place. */
+    var bw = (m.winnerIdx !== null && m.winnerIdx !== undefined) ? m.armies[m.winnerIdx] : null;
+    html += '<div class="card" style="border-top:3px solid var(--gold)"><p style="margin:.2em 0"><b class="gold">🏁 THE WAR IS OVER</b> — ' + (bw ? '<b style="color:' + bw.color + '">' + esc(bw.name) + ' WINS</b>' : '<b>NO VICTOR</b>') + '<br/><span class="small">' + esc(m.victoryType || m.endHow || "") + '</span></p></div>';
     /* THE DECISIVE TURN IS READ FIRST: the final turn's chronicle above is
        the result's story — the road to the Military History is one tap,
        never an instant jump from sealing an order to a results screen. */
@@ -2058,6 +2138,7 @@ function battleHTML(){
   } else {
     var humansNow = humanTurns();
     if (humansNow.length === 1){ html += inlineOrderHTML(humansNow[0]); } /* one commander: the order box is RIGHT HERE under the chronicle — no navigation */
+    else if (humansNow.length === 0){ html += '<button class="btn primary" onclick="finishOrders()">▶ LET THE REMAINING ARMIES FIGHT ON — TURN ' + m.turn + '</button><p class="small">Every human-commanded army is out of this war, but the war itself is not over — the remaining armies fight on under the referee, one turn per tap, until a result is declared.</p>'; } /* a battle with no living human army must still be continuable — never a screen with no orders and no result */
     else { html += '<button class="btn primary" onclick="beginOrders()">✍️ GIVE ORDERS — TURN ' + m.turn + '</button>'; }
   }
   if (m.over){ /* no surrender offered over a finished war */ }
@@ -2114,7 +2195,7 @@ function endBattleEarly(surrenderIdx){
 }
 /* orders flow (pass-and-play) */
 function humanTurns(){ return app.match.armies.filter(function(a){ return a.alive && !a.isAI; }); }
-function beginOrders(){ if (app.match) app.match.viewingReport = false; /* leaving the report to give the next turn's orders — the header may advance now */ app.orders = {}; app.orderQueue = humanTurns().map(function(a){ return a.idx; }); app.orderPos = 0; advanceOrderScreen(); }
+function beginOrders(){ if (app.match) app.match.viewingReport = false; /* leaving the report to give the next turn's orders — the header may advance now */ app.orders = {}; app.chipStance = null; app.chipLabel = null; app.orderQueue = humanTurns().map(function(a){ return a.idx; }); app.orderPos = 0; advanceOrderScreen(); }
 function advanceOrderScreen(){
   if (app.orderPos >= app.orderQueue.length){ finishOrders(); return; }
   var idx = app.orderQueue[app.orderPos];
@@ -2150,19 +2231,47 @@ function startPlaceholderRotation(){
 }
 function stopPlaceholderRotation(){ if (app.phTimer){ clearInterval(app.phTimer); app.phTimer = null; } }
 var QUICK = [["⚔️ Attack","Attack the enemy head-on."],["🛡 Defend","Form a defensive line, protect our weakest and hold position."],["↩️ Flank","Flank them — sweep around the side and strike from behind."],["🌑 Ambush","Ambush — hide in cover and spring the trap when they come close."],["💥 Charge","Charge! An all-out assault, whatever it costs us."],["🕊 Regroup","Regroup — rally, rest and tend the wounded."],["🏳 Fall back","Fall back in good order to safer ground."]];
+var QUICK_STANCE = ["attack","defend","flank","ambush","charge","regroup","retreat"];
+/* CHIP LAW: a tapped chip sets the order's stance as the DEFAULT reading and
+   inserts its text as a starting point. Free typing afterwards edits the
+   text; the stance follows the final text ONLY when the text contains a
+   clear tactic cue — otherwise the chip's stance stands. When the final
+   text does name a different tactic, the TEXT wins and the note under the
+   box says so plainly: the UI never pretends the chip ruled. */
+function chipTextStance(tx){
+  var t = " " + (tx||"").toLowerCase() + " ";
+  if (hasWord(t,["ambush","lie in wait","hide and","hidden","spring the trap","lure","from the shadows","in the shadows","shadows","shadow","stealth","sneak","sneaking","silently","unseen","from cover","hit and run","strike and vanish","melt away","guerrilla"])) return "ambush";
+  if (hasWord(t,["defend","defensive","hold position","hold the","protect","circle","shield wall","dig in","guard"])) return "defend";
+  if (hasWord(t,["flank","from behind","from the side","surround","encircle","pincer","rear"])) return "flank";
+  if (hasWord(t,["charge","rush","storm","overwhelm","all-out","all out","full assault"])) return "charge";
+  if (hasWord(t,["retreat","withdraw","fall back","pull back","flee"])) return "retreat";
+  if (hasWord(t,["regroup","recover","rally","regather","tend the wounded","rest and recover","rest the"])) return "regroup";
+  if (hasWord(t,["attack","strike","advance","engage","fight","destroy","kill","smash","crush","shoot","fire on","bombard","hit them","go for"])) return "attack";
+  return null;
+}
+function chipNoteUpdate(){
+  var note = document.getElementById("chipNote"); if (!note) return;
+  if (!app.chipStance){ note.textContent = ""; return; }
+  var txEl = document.getElementById("orderText");
+  var st = chipTextStance(txEl ? txEl.value : "");
+  if (st && st !== app.chipStance) note.textContent = "⚖️ Your written order names a different tactic (" + st + ") — the written order rules over the " + app.chipLabel + " chip.";
+  else if (st) note.textContent = "Chip tactic (" + app.chipLabel + ") — confirmed by your words; it will rule this order.";
+  else note.textContent = "Chip tactic (" + app.chipLabel + ") stands as this order's tactic — unless your words name a different one.";
+}
 function orderEntryHTML(){
   var a = app.match.armies[app.orderFor];
   var foes = app.match.armies.filter(function(e){ return e.idx !== a.idx && e.alive; });
   var html = '<h2 style="color:' + a.color + '">✍️ Orders — ' + esc(a.name) + '</h2>'
   + '<p class="small">Turn ' + app.match.turn + ' · You command <b>' + fmt(a.ready) + '</b> ready fighters. Morale ' + Math.round(a.morale) + '%, exhaustion ' + Math.round(a.exhaustion) + '%' + (a.ammo !== null && a.ammo !== undefined ? ', ammo ' + Math.round(a.ammo) + '%' : '') + '.<br/>Your weakness: ' + esc(a.interp.weakness) + '. Enemies: ' + foes.map(function(f){ return '<b style="color:' + f.color + '">' + esc(f.name) + '</b> (' + fmt(f.ready) + ' ready; weakness: ' + esc(f.interp.weakness) + ')'; }).join(" · ") + '</p>'
   + '<div>' + QUICK.map(function(q, qi){ return '<button class="chip" onclick="quickOrder(' + qi + ')">' + q[0] + '</button>'; }).join("") + specialChipHTML(a) + '</div>'
+  + '<p class="small" id="chipNote" style="margin:.3em 0 0"></p>'
   + '<label>Your order — an intention, in your own words. Name a target, a tactic, a weakness to strike:</label>'
-  + '<textarea id="orderText" placeholder="e.g. Divide into smaller groups, attack from above and target the exposed eyes and gaps in their armour…"></textarea>'
+  + '<textarea id="orderText" oninput="chipNoteUpdate()" placeholder="e.g. Divide into smaller groups, attack from above and target the exposed eyes and gaps in their armour…"></textarea>'
   + '<button class="btn primary" onclick="submitOrder()">🔒 SEAL MY ORDERS</button>'
   + '<p class="small">Sealed orders cannot be changed. Outcomes are never dictated — the referee decides.</p>';
   return html;
 }
-function quickOrder(qi){ orderEntryStarted(); var tx = document.getElementById("orderText"); if (tx){ tx.value = QUICK[qi][1]; tx.focus(); } }
+function quickOrder(qi){ orderEntryStarted(); app.chipStance = QUICK_STANCE[qi]; app.chipLabel = QUICK[qi][0]; var chips = document.getElementsByClassName("chip"); for (var ci = 0; ci < chips.length; ci++){ if (chips[ci].classList) chips[ci].classList.remove("sel"); } if (chips[qi] && chips[qi].classList) chips[qi].classList.add("sel"); var tx = document.getElementById("orderText"); if (tx){ tx.value = QUICK[qi][1]; tx.focus(); } chipNoteUpdate(); }
 /* Quick-order chip for the army's signature ability — fills the box with
    an editable starter sentence naming the ability, so nobody types from
    zero when they want the big move. */
@@ -2174,8 +2283,10 @@ function specialChipHTML(a){
 function quickSpecialFor(idx){
   var a = app.match && app.match.armies[idx]; if (!a || !a.interp.primaryAbility) return;
   orderEntryStarted();
+  app.chipStance = null; app.chipLabel = null; /* the ability chip names an ability in the text — it sets no stance */
   var tx = document.getElementById("orderText");
   if (tx){ tx.value = "Unleash our " + a.interp.primaryAbility.name + " on the enemy — full power, nothing held back."; tx.focus(); }
+  chipNoteUpdate();
 }
 /* Moving on to the next order ends the report phase: the sticky header
    advances to the turn now being ordered. Done in place (no re-render) so
@@ -2194,8 +2305,9 @@ function inlineOrderHTML(a){
   return '<div class="card" style="border-top:3px solid ' + a.color + '"><h3 style="color:' + a.color + ';margin-top:0">✍️ Your orders — Turn ' + app.match.turn + '</h3>'
   + '<p class="small" style="margin:.2em 0">You command <b>' + fmt(a.ready) + '</b> ready · Morale ' + Math.round(a.morale) + '% · Your weakness: ' + esc(a.interp.weakness) + '<br/>Enemies: ' + foes.map(function(f){ return '<b style="color:' + f.color + '">' + esc(f.name) + '</b> (' + fmt(f.ready) + ' ready; weakness: ' + esc(f.interp.weakness) + ')'; }).join(" · ") + '</p>'
   + '<div>' + QUICK.map(function(q, qi){ return '<button class="chip" onclick="quickOrder(' + qi + ')">' + q[0] + '</button>'; }).join("") + specialChipHTML(a) + '</div>'
+  + '<p class="small" id="chipNote" style="margin:.3em 0 0"></p>'
   + '<label>Your order — tap a chip to start, then make it yours:</label>'
-  + '<textarea id="orderText" onfocus="orderEntryStarted()" oninput="orderEntryStarted()" placeholder="e.g. Divide into smaller groups, attack from above and target the exposed eyes and gaps in their armour…"></textarea>'
+  + '<textarea id="orderText" onfocus="orderEntryStarted()" oninput="orderEntryStarted();chipNoteUpdate()" placeholder="e.g. Divide into smaller groups, attack from above and target the exposed eyes and gaps in their armour…"></textarea>'
   + '<button class="btn primary" onclick="submitInlineOrder()">🔒 SEAL MY ORDERS</button>'
   + '<p class="small">Sealed orders cannot be changed. Outcomes are never dictated — the referee decides.</p></div>';
 }
@@ -2207,7 +2319,8 @@ function submitInlineOrder(){
 function submitOrder(){
   var tx = document.getElementById("orderText").value.trim();
   if (tx.length < 3){ tx = "Attack the enemy."; }
-  app.orders[app.orderFor] = { text: tx, playerIdx: app.orderFor }; /* one sealed package per slot */
+  app.orders[app.orderFor] = { text: tx, stance: app.chipStance || undefined, stanceFromChip: !!app.chipStance, playerIdx: app.orderFor }; /* one sealed package per slot; the chip stance rides along as the default reading, overruled only by a clear tactic cue in the final text */
+  app.chipStance = null; app.chipLabel = null;
   app.orderPos++;
   advanceOrderScreen();
 }
@@ -2268,7 +2381,7 @@ function historyHTML(){
   + '<table><tr><th>Army</th><th>Started</th><th>Dead</th><th>Wounded</th><th>Incapacitated</th><th>Retreated</th><th>Surviving</th><th>Kills</th></tr>'
   + hist.lines.map(function(l){ return '<tr><td style="color:' + l.color + '">' + esc(l.name) + (l.won ? " 🏆" : "") + '</td><td>' + fmtExact(l.start) + '</td><td>' + fmtExact(l.dead) + '</td><td>' + fmtExact(l.wounded) + '</td><td>' + fmtExact(l.incapacitated||0) + '</td><td>' + fmtExact(l.retreated||0) + '</td><td><b>' + fmtExact(l.ready) + '</b></td><td>' + fmtExact(l.kills) + '</td></tr>'; }).join("") + '</table>'
   + '<p class="small">Every fighter is accounted for: Started = Surviving + Wounded + Incapacitated + Dead + Retreated, for every army, exactly. There is no hidden category.</p>'
-  + '<p><b class="gold">Most valuable army:</b> ' + (hist.mvp ? esc(hist.mvp.name) + " — " + fmt(hist.mvp.histKills||0) + " enemy fighters destroyed." : "—") + '</p>'
+  + '<p><b class="gold">Most valuable army:</b> ' + (hist.mvp ? esc(hist.mvp.name) + " — " + fmt(hist.mvp.histKills||0) + " enemy fighters put out of action." : "—") + '</p>'
   + (hist.turning ? '<p><b class="gold">Turning point:</b> Turn ' + hist.turning.turn + ' — “' + esc(hist.turning.headline) + '”, the turn the war swung hardest.</p>' : '')
   + (hist.bestStrat && hist.bestStrat.bestOrder ? '<p><b class="gold">Best decision:</b> ' + esc(hist.bestStrat.name) + ', Turn ' + hist.bestStrat.bestOrder.turn + ' — “' + esc(hist.bestStrat.bestOrder.text) + '”</p>' : '')
   + (hist.worst && hist.worst.worstOrder ? '<p><b class="gold">Biggest mistake:</b> ' + esc(hist.worst.name) + ', Turn ' + hist.worst.worstOrder.turn + ' — “' + esc(hist.worst.worstOrder.text) + '” cost far more than it gained.</p>' : '')
@@ -2414,7 +2527,7 @@ function hostOnData(msg){
     else if (app.screen === "onlineRoom") render();
   }
   if (msg.type === "order"){
-    on.guestOrder = { text: msg.text, playerIdx: 1 };
+    on.guestOrder = { text: msg.text, stance: msg.stance, stanceFromChip: !!msg.stanceFromChip, playerIdx: 1 };
     maybeResolveOnline();
     if (app.screen === "battle") render();
   }
@@ -2439,13 +2552,13 @@ function joinRoom(){
       clearTimeout(app.online.failTimer);
       var conn = peer.connect(ROOM_PREFIX + code, { reliable: true });
       app.online.conn = conn;
-      app.online.joinTimer = setTimeout(function(){ if (myGen === onlineGen && app.online && app.online.phase === "joining") onlineFail("No host answered for code " + code + " — check the code, and make sure the host still has their room open.", "join"); }, 15000);
+      app.online.joinTimer = setTimeout(function(){ if (myGen === onlineGen && app.online && app.online.phase === "joining") onlineFail("No room with that code answered — check the code and try again. If the code is right, the host may have closed their room.", "join"); }, 15000);
       conn.on("open", function(){ if (myGen !== onlineGen || !app.online) return; clearTimeout(app.online.joinTimer); app.online.phase = "connected"; go("onlineArmy"); });
       conn.on("data", function(msg){ if (myGen !== onlineGen || !app.online) return; guestOnData(msg); });
       conn.on("close", function(){ if (myGen !== onlineGen) return; opponentLeft(); });
       conn.on("error", function(){ if (myGen !== onlineGen) return; opponentLeft(); });
     });
-    peer.on("error", function(err){ if (myGen !== onlineGen || !app.online || app.online.peer !== peer) return; clearTimeout(app.online.failTimer); onlineFail("Connection problem (" + (err && err.type ? err.type : "unknown") + "). If the code is right, the host may have closed their room.", "join"); });
+    peer.on("error", function(err){ if (myGen !== onlineGen || !app.online || app.online.peer !== peer) return; clearTimeout(app.online.failTimer); if (err && err.type === "peer-unavailable"){ onlineFail("No room with that code answered — check the code and try again. If the code is right, the host may have closed their room.", "join"); return; } onlineFail("Connection problem (" + (err && err.type ? err.type : "unknown") + "). If the code is right, the host may have closed their room.", "join"); });
   } catch(e){ onlineFail("Online could not start on this device.", "join"); }
 }
 function guestOnData(msg){
@@ -2541,21 +2654,24 @@ function onlineBattleControls(){
   if (on.myOrder) return '<p class="center">🔒 Your orders are sealed for Turn ' + m.turn + '.<br/><span class="small">Waiting for your opponent\'s orders…</span></p>';
   return '<button class="btn primary" onclick="openOnlineOrder()">✍️ GIVE ORDERS — TURN ' + m.turn + '</button>';
 }
-function openOnlineOrder(){ if (app.match) app.match.viewingReport = false; /* moving on from the report to the next order — the header may advance now */ go("onlineOrder"); }
+function openOnlineOrder(){ if (app.match) app.match.viewingReport = false; /* moving on from the report to the next order — the header may advance now */ app.chipStance = null; app.chipLabel = null; go("onlineOrder"); }
 function onlineOrderHTML(){
   var on = app.online; var a = app.match.armies[on.myIdx];
   var foes = app.match.armies.filter(function(e){ return e.idx !== on.myIdx && e.alive; });
   return '<h2 style="color:' + a.color + '">✍️ Orders — ' + esc(a.name) + '</h2>'
   + '<p class="small">Turn ' + app.match.turn + ' · ' + fmt(a.ready) + ' ready · Morale ' + Math.round(a.morale) + '% · Your weakness: ' + esc(a.interp.weakness) + '<br/>Enemy: ' + foes.map(function(f){ return '<b style="color:' + f.color + '">' + esc(f.name) + '</b> (' + fmt(f.ready) + ' ready; weakness: ' + esc(f.interp.weakness) + ')'; }).join(" · ") + '</p>'
   + '<div>' + QUICK.map(function(q, qi){ return '<button class="chip" onclick="quickOrder(' + qi + ')">' + q[0] + '</button>'; }).join("") + specialChipHTML(a) + '</div>'
-  + '<label>Your order — an intention, in your own words:</label><textarea id="orderText" placeholder="e.g. Flank them through the trees and strike the exposed joints…"></textarea>'
+  + '<p class="small" id="chipNote" style="margin:.3em 0 0"></p>'
+  + '<label>Your order — an intention, in your own words:</label><textarea id="orderText" oninput="chipNoteUpdate()" placeholder="e.g. Flank them through the trees and strike the exposed joints…"></textarea>'
   + '<button class="btn primary" onclick="submitOnlineOrder()">🔒 SEAL MY ORDERS</button>';
 }
 function submitOnlineOrder(){
   var on = app.online;
   var tx = document.getElementById("orderText").value.trim() || "Attack the enemy.";
-  on.myOrder = { text: tx, playerIdx: on.myIdx };
-  if (on.role === "guest"){ try { on.conn.send({ type:"order", text: tx }); } catch(e){ opponentLeft(); return; } go("battle"); }
+  on.myOrder = { text: tx, stance: app.chipStance || undefined, stanceFromChip: !!app.chipStance, playerIdx: on.myIdx };
+  var chipStance = app.chipStance, chipFlag = !!app.chipStance;
+  app.chipStance = null; app.chipLabel = null;
+  if (on.role === "guest"){ try { on.conn.send({ type:"order", text: tx, stance: chipStance || undefined, stanceFromChip: chipFlag }); } catch(e){ opponentLeft(); return; } go("battle"); }
   else { maybeResolveOnline(); go("battle"); }
 }
 function maybeResolveOnline(){
